@@ -1,10 +1,9 @@
 name: test
 
 on:
-  pull_request:
   push:
     branches:
-      - main
+      - verify/4625-prompt-final
 
 concurrency:
   group: test-${{ github.workflow }}-${{ github.ref }}
@@ -15,7 +14,15 @@ permissions:
 
 jobs:
   test:
-    name: lint-and-test
+    name: tests-${{ matrix.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: base
+            revision: e6d3047d0a6d2a3d1cd2ef44a2c71649c21c406b
+          - version: pr
+            revision: refs/pull/4625/merge
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -23,6 +30,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ matrix.revision }}
 
       - name: Setup Node
         uses: actions/setup-node@v7.1.0
@@ -51,7 +59,21 @@ jobs:
           npm run test:plugin-examples
 
       - name: Test
-        run: npm test
+        id: unit
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/netcatty-unit.txt"
+
+      - name: Report failed tests as annotations
+        if: failure() && steps.unit.outcome == 'failure'
+        run: |
+          python - <<'PYTHON'
+          import os, pathlib, re
+          text = pathlib.Path(os.environ["RUNNER_TEMP"], "netcatty-unit.txt").read_text(errors="replace")
+          cases = [line.strip() for line in text.splitlines() if re.match(r"^\s*(not ok |✖ |test at |error: |failureType: |Error: |AssertionError)", line)]
+          for line in dict.fromkeys(cases):
+              print("::error title=Unit test::" + line[:1000].replace("%", "%25"))
+          PYTHON
 
       - name: Build
         run: npm run build
